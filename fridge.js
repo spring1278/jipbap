@@ -21,6 +21,8 @@ const FR = {
   view: 'board',      // 'board' 한눈에 보기 | 'list' 상세 목록
   q: '', place: 'all', status: 'all', sort: 'exp',
   addOpen: false, addPlace: 'fridge',
+  addMode: 'one',     // 'one' 하나씩 | 'bulk' 사진·붙여넣기로 한꺼번에
+  bulk: null,         // 붙여넣기 미리보기 [{name, qty, unit, place, exp, merge}]
   cur: null           // 수정 시트에 열린 재료 id
 };
 
@@ -62,11 +64,13 @@ function viewFridge() {
         <button role="tab" data-fr-view="board" aria-selected="${FR.view === 'board'}">한눈에 보기</button>
         <button role="tab" data-fr-view="list" aria-selected="${FR.view === 'list'}">상세 목록</button>
       </div>
+      <button class="btn small ghost fr-photo-btn" id="fr-photo-open" aria-label="사진으로 담기">📷</button>
       <button class="btn small" id="fr-add-toggle" aria-expanded="${FR.addOpen}">${FR.addOpen ? '접기' : '+ 재료 담기'}</button>
     </div>`;
 
   const body = !state.fridge.length
-    ? `<div class="empty"><span class="big">🧊</span>냉장고가 비어 있어요.<br>'+ 재료 담기'로 첫 재료를 넣어 보세요.</div>`
+    ? (FR.addOpen ? '' : `<div class="empty"><span class="big">🧊</span>냉장고가 비어 있어요.<br>'+ 재료 담기'로 하나씩 넣거나,<br>📷 냉장고·영수증 사진으로 한꺼번에 담아 보세요.
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:14px"><button class="btn small ghost" data-fr-open-mode="bulk">📷 사진·목록으로 담기</button><button class="btn small" data-fr-open-mode="one">+ 하나씩 담기</button></div></div>`)
     : (FR.view === 'board' ? frBoardHTML() : frListHTML());
 
   return `${banner}${toggle}${FR.addOpen ? frAddHTML() : ''}${body}${frRecoHTML()}`;
@@ -128,7 +132,14 @@ function frListBody() {
 
 /* ---------- 재료 담기 폼 (접이식) ---------- */
 function frAddHTML() {
-  return `<form class="card fr-add" id="fr-add-form" autocomplete="off">
+  const tabs = `<div class="fr-seg fr-mode" role="tablist">
+      <button role="tab" data-fr-mode="one" aria-selected="${FR.addMode === 'one'}">하나씩 담기</button>
+      <button role="tab" data-fr-mode="bulk" aria-selected="${FR.addMode === 'bulk'}">📷 한꺼번에 담기</button>
+    </div>`;
+  return `<div class="card fr-add">${tabs}${FR.addMode === 'bulk' ? frBulkHTML() : frOneHTML()}</div>`;
+}
+function frOneHTML() {
+  return `<form id="fr-add-form" autocomplete="off">
     <div class="field"><label for="fr-name">재료 이름</label><input type="text" id="fr-name" placeholder="예: 두부, 대파, 우유" required></div>
     <div class="row-2">
       <div class="field"><label for="fr-qty">수량</label><input type="number" id="fr-qty" min="0" step="any" inputmode="decimal" value="1"></div>
@@ -200,11 +211,14 @@ function frMyReco() {
 }
 
 /* ---------- 이벤트 ---------- */
-function frOpenAdd(open, place) {
+function frOpenAdd(open, place, mode) {
   FR.addOpen = open;
   if (place) FR.addPlace = place;
+  if (mode) FR.addMode = mode;
   render();
-  if (open) { const n = $('#fr-name'); if (n) { n.scrollIntoView({ block: 'center' }); n.focus(); } }
+  if (!open) return;
+  const n = $(FR.addMode === 'bulk' ? '.fr-add' : '#fr-name');
+  if (n) { n.scrollIntoView({ block: FR.addMode === 'bulk' ? 'start' : 'center' }); if (FR.addMode === 'one') n.focus(); }
 }
 function bindFridge() {
   const view = $('#view');
@@ -219,7 +233,16 @@ function bindFridge() {
     else if ('frPreset' in d) $('#fr-exp').value = d.frPreset === '' ? '' : frPlus(+d.frPreset);
     else if (d.frPlace) { FR.place = d.frPlace; render(); }
     else if (d.frStatus) { FR.status = d.frStatus; render(); }
-    else if (b.id === 'fr-add-toggle') frOpenAdd(!FR.addOpen);
+    else if (b.id === 'fr-add-toggle') frOpenAdd(!FR.addOpen, null, FR.addOpen ? null : 'one');
+    else if (b.id === 'fr-photo-open') frOpenAdd(!(FR.addOpen && FR.addMode === 'bulk'), null, 'bulk');
+    else if (d.frOpenMode) frOpenAdd(true, null, d.frOpenMode);
+    else if (d.frMode) { FR.addMode = d.frMode; render(); }
+    else if (b.id === 'fr-photo-claude') frPhotoClaude();
+    else if (b.id === 'fr-photo-copy') frPhotoCopy();
+    else if (b.id === 'fr-bulk-parse') frBulkParse();
+    else if (b.id === 'fr-bulk-save') frBulkSave();
+    else if (b.id === 'fr-bulk-reset') { FR.bulk = null; render(); }
+    else if (d.frBdel) { FR.bulk.splice(+d.frBdel, 1); if (!FR.bulk.length) FR.bulk = null; render(); }
     else if (b.id === 'fr-my-reco') frMyReco();
     else if (b.id === 'fr-ask-claude') frAskClaude();
     else if (b.id === 'fr-copy') frCopy();
@@ -240,6 +263,15 @@ function bindFridge() {
   if (s) s.addEventListener('change', () => { FR.sort = s.value; $('#fr-list-box').innerHTML = frListBody(); });
   const req = $('#fr-req');
   if (req) req.addEventListener('keydown', (e) => { if (e.key === 'Enter') frAskClaude(); });
+  const bulkText = $('#fr-bulk-text');
+  if (bulkText) bulkText.addEventListener('input', () => { FR.bulkText = bulkText.value; });
+  $$('[data-fr-b]').forEach((el) => el.addEventListener('change', () => {
+    const [idx, key] = el.dataset.frB.split(':');
+    const row = FR.bulk && FR.bulk[+idx]; if (!row) return;
+    row[key] = key === 'qty' ? Math.max(0, +el.value || 0) : el.value.trim();
+    frMarkMerge(row);
+    const tag = $(`[data-fr-merge="${idx}"]`); if (tag) tag.classList.toggle('hidden', !row.merge);
+  }));
 }
 
 function frAskClaude() {
@@ -315,4 +347,224 @@ function frSheetChange(e) {
   else if (t.id === 'fr-s-qty') frPut({ ...i, qty: Math.max(0, +t.value || 0) });
   else if (t.id === 'fr-s-unit') frPut({ ...i, unit: t.value.trim() });
   else if (t.id === 'fr-s-exp') frPut({ ...i, exp: t.value || '' });
+}
+
+/* ==========================================================================
+   사진·목록으로 한꺼번에 담기
+   1) Claude 창을 열어 사진을 올리면 '이름 | 수량 | 단위 | 보관칸 | 남은 일수' 형식으로 답을 받음
+   2) 그 답(또는 직접 쓴 "두부 1모, 대파 1단")을 붙여넣으면 미리보기 → 한 번에 담기
+   ========================================================================== */
+FR.bulkText = '';
+
+/* 보관 칸·유통기한 어림용 사전 (붙여넣은 글에 칸·기한이 없을 때만 사용) */
+const FR_GUESS = [
+  // [키워드들, 보관칸, 기본 보관 일수(null=기한 없음)]
+  [['김치', '깍두기', '장아찌', '젓갈', '단무지', '피클'], 'fridge', 60],
+  [['냉동', '만두', '아이스크림', '얼음', '동그랑땡', '너겟', '돈까스', '새우'], 'freezer', 90],
+  [['쌀', '현미', '잡곡', '밀가루', '부침가루', '튀김가루', '설탕', '소금'], 'pantry', null],
+  [['라면', '국수', '소면', '파스타', '스파게티', '당면', '통조림', '캔', '참치', '스팸', '햇반', '즉석밥', '카레', '짜장', '가루', '시리얼', '조미김', '김밥김', '구운김', '미역', '다시마', '멸치', '건새우', '식용유', '올리브유', '참기름', '들기름', '간장', '식초', '고추장', '된장', '쌈장', '소스', '케첩', '마요네즈', '꿀', '올리고당', '물엿'], 'pantry', 365],
+  [['감자', '고구마', '양파', '바나나', '마늘', '단호박', '귤', '감'], 'room', 14],
+  [['고기', '돼지', '소고기', '닭', '삼겹', '목살', '앞다리', '불고기', '다짐육', '다진', '생선', '고등어', '연어', '오징어', '조개', '회'], 'fridge', 3],
+  [['두부', '순두부', '콩나물', '숙주', '시금치', '상추', '깻잎', '부추', '버섯', '어묵'], 'fridge', 4],
+  [['우유', '요거트', '요구르트', '생크림'], 'fridge', 7],
+  [['대파', '쪽파', '애호박', '호박', '오이', '가지', '파프리카', '피망', '브로콜리', '양배추', '배추', '당근', '무', '청경채', '고추', '토마토', '사과', '배', '딸기', '포도', '레몬'], 'fridge', 10],
+  [['계란', '달걀', '메추리알'], 'fridge', 21],
+  [['햄', '소시지', '베이컨', '맛살', '치즈', '버터'], 'fridge', 14]
+];
+function frGuess(name) {
+  const n = name.replace(/\s/g, '');
+  if (n === '김') return { place: 'pantry', days: 365 };
+  for (const [keys, place, days] of FR_GUESS) if (keys.some((k) => n.includes(k))) return { place, days };
+  return { place: 'fridge', days: null };
+}
+/* 칸이 정해졌을 때의 기본 보관 일수 (냉동하면 훨씬 오래감) */
+function frDefaultExp(g, place) {
+  if (g.days == null) return '';
+  return frPlus(place === 'freezer' ? Math.max(g.days, 30) : g.days);
+}
+function frPlaceOf(word) {
+  const w = (word || '').replace(/\s/g, '');
+  if (/냉동/.test(w)) return 'freezer';
+  if (/냉장/.test(w)) return 'fridge';
+  if (/팬트리|찬장|수납|선반|pantry/i.test(w)) return 'pantry';
+  if (/실온|상온/.test(w)) return 'room';
+  return null;
+}
+/* '5', '5일', 'D-5', '2026-12-20', '12/20', '없음' → 'YYYY-MM-DD' | '' | undefined(모름) */
+function frExpOf(raw) {
+  const t = (raw || '').trim();
+  if (!t) return undefined;
+  if (/없음|무기한|해당\s*없|-$|^x$/i.test(t)) return '';
+  let m = /(\d{4})[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})/.exec(t);
+  if (m) return `${m[1]}-${frPad(+m[2])}-${frPad(+m[3])}`;
+  m = /^(\d{1,2})[/.월]\s*(\d{1,2})일?$/.exec(t);
+  if (m) {
+    const y = frToday().getFullYear();
+    let d = new Date(y, +m[1] - 1, +m[2]);
+    if (d - frToday() < -60 * 864e5) d = new Date(y + 1, +m[1] - 1, +m[2]); // 연말에 1월 날짜 → 내년
+    return frYmd(d);
+  }
+  m = /(-?\d+)\s*(일|주|개월|달)?/.exec(t.replace(/^D-?/i, ''));
+  if (m) { const k = { '주': 7, '개월': 30, '달': 30 }[m[2]] || 1; return frPlus(Math.max(-30, Math.min(3650, +m[1] * k))); }
+  return undefined;
+}
+/* "계란 10개" → {name:'계란', qty:10, unit:'개'} */
+function frSplitQty(str) {
+  const t = str.trim().replace(/\s+/g, ' ');
+  let m = /^(.+?)\s*[x×]?\s*(\d+(?:\.\d+)?)\s*([가-힣a-zA-Z]{0,3})$/.exec(t);
+  if (m && m[1].trim()) return { name: m[1].trim(), qty: +m[2], unit: m[3] || '개' };
+  m = /^(\d+(?:\.\d+)?)\s*([가-힣a-zA-Z]{0,3})\s+(.+)$/.exec(t);
+  if (m) return { name: m[3].trim(), qty: +m[1], unit: m[2] || '개' };
+  return { name: t, qty: 1, unit: '개' };
+}
+function frCleanName(s) {
+  return (s || '').replace(/\*\*|__|`/g, '').replace(/^[\s\-*•·▪︎◦✓✔☑️\d]+[.)]\s+/, '').replace(/^[\s\-*•·▪︎◦✓✔]+/, '').trim();
+}
+function frParseBulk(text) {
+  const out = [];
+  let section = null; // "냉장실:" 같은 제목 줄이 정한 칸
+  const fenced = (text || '').match(/```[a-z]*\n?([\s\S]*?)(```|$)/gi);
+  const body = fenced ? fenced.map((b) => b.replace(/```[a-z]*/gi, '')).join('\n') : (text || '');
+  const lines = body.split(/\r?\n/);
+  for (let raw of lines) {
+    let line = raw.trim();
+    if (!line) continue;
+    if (/^\|?\s*:?-{2,}/.test(line)) continue;                         // 마크다운 표 구분선
+    if (/이름\s*\|\s*수량/.test(line) || /^형식\s*:/.test(line)) continue; // 머리글
+    line = line.replace(/^\|/, '').replace(/\|$/, '');
+    if (line.includes('|')) {
+      const f = line.split('|').map((x) => x.trim());
+      let name = frCleanName(f[0]);
+      if (!name || name.length > 30) continue;
+      const unsure = /\(\?\)|\?$/.test(name);
+      name = name.replace(/\s*\(\?\)|\?$/g, '').trim();
+      const g = frGuess(name);
+      const place = frPlaceOf(f[3]) || section || g.place;
+      const exp = frExpOf(f[4]);
+      out.push({
+        name, unsure, qty: Math.max(0, parseFloat(f[1]) || 1), unit: (f[2] || '개').replace(/[\d.]/g, '').trim() || '개',
+        place, exp: exp !== undefined ? exp : frDefaultExp(g, place)
+      });
+      continue;
+    }
+    // 제목 줄 처리: "냉장실:" / "## 냉동실" / "[실온] 감자, 양파"
+    const head = /^[#\s\[(]*(냉장실?|냉동실?|실온|상온|팬트리)[\])\s]*[:：]?\s*(.*)$/.exec(line);
+    if (head) { section = frPlaceOf(head[1]); line = head[2]; if (!line) continue; }
+    if (/[.!?]$|(요|다|죠|니다)$/.test(line)) continue; // 설명 문장은 건너뜀
+    for (const tok of line.split(/[,，、;·]|\s\/\s/)) {
+      const c = frCleanName(tok);
+      if (!c || c.length > 30) continue;
+      const { name, qty, unit } = frSplitQty(c);
+      if (!/[가-힣a-zA-Z]/.test(name)) continue;
+      const g = frGuess(name);
+      const place = section || g.place;
+      out.push({ name, qty, unit, place, exp: frDefaultExp(g, place) });
+    }
+  }
+  out.forEach(frMarkMerge);
+  return out;
+}
+function frMarkMerge(row) {
+  row.merge = state.fridge.some((x) => x.name === row.name && x.place === row.place && (x.unit || '') === (row.unit || ''));
+}
+
+function frBulkHTML() {
+  if (FR.bulk) {
+    const rows = FR.bulk.map((r, i) => `<div class="fr-brow">
+      <div class="fr-brow-top">
+        <input type="text" value="${esc(r.name)}" data-fr-b="${i}:name" aria-label="재료 이름">
+        <button type="button" class="fr-bdel" data-fr-bdel="${i}" aria-label="${esc(r.name)} 빼기">✕</button>
+      </div>
+      <div class="fr-brow-grid">
+        <input type="number" min="0" step="any" inputmode="decimal" value="${esc(r.qty)}" data-fr-b="${i}:qty" aria-label="수량">
+        <input type="text" list="fr-units" value="${esc(r.unit)}" data-fr-b="${i}:unit" aria-label="단위">
+        <select data-fr-b="${i}:place" aria-label="보관 위치">${FR_PLACES.map((p) => `<option value="${p.k}" ${r.place === p.k ? 'selected' : ''}>${p.n}</option>`).join('')}</select>
+        <input type="date" value="${esc(r.exp)}" data-fr-b="${i}:exp" aria-label="유통기한">
+      </div>
+      ${r.unsure ? `<span class="fr-merge">사진에서 확실하지 않아요 — 확인해 주세요</span>` : ''}
+      <span class="fr-merge ${r.merge ? '' : 'hidden'}" data-fr-merge="${i}">이미 있는 재료 — 수량을 더해요</span>
+    </div>`).join('');
+    return `<div class="fr-bulk">
+      <p class="fr-bulk-title"><b>${FR.bulk.length}개</b>를 찾았어요. 고칠 곳만 고치고 담으세요.</p>
+      <p class="fr-note" style="margin:0 0 10px">유통기한이 적혀 있지 않은 재료는 보통 보관 기간으로 어림해 두었어요.</p>
+      <datalist id="fr-units">${FR_UNITS.map((u) => `<option>${u}</option>`).join('')}</datalist>
+      <div class="fr-brows">${rows}</div>
+      <div class="fr-reco-btns" style="margin-top:12px">
+        <button type="button" class="btn ghost" id="fr-bulk-reset">다시 붙여넣기</button>
+        <button type="button" class="btn green" id="fr-bulk-save">${FR.bulk.length}개 모두 담기</button>
+      </div></div>`;
+  }
+  return `<div class="fr-bulk">
+    <div class="fr-stepbox">
+      <b><span class="fr-num">1</span>사진으로 목록 만들기 <span class="hint">(사진이 없으면 건너뛰기)</span></b>
+      <p>버튼을 누르면 질문이 채워진 Claude 창이 열려요. 거기에 <b>냉장고 안·장바구니·영수증 사진</b>을 올리고 보내면, 재료 목록을 정리해 줘요.</p>
+      <div class="fr-reco-btns">
+        <button type="button" class="btn" id="fr-photo-claude">📷 Claude 열기</button>
+        <button type="button" class="btn ghost" id="fr-photo-copy">질문 복사</button>
+      </div>
+    </div>
+    <div class="fr-stepbox">
+      <b><span class="fr-num">2</span>목록 붙여넣기</b>
+      <p>Claude의 답을 통째로 복사해 붙여넣으세요. 직접 써도 돼요. 예: <i>두부 1모, 대파 1단, 계란 10개</i></p>
+      <textarea id="fr-bulk-text" rows="6" placeholder="두부 | 1 | 모 | 냉장 | 5&#10;냉동만두 | 1 | 봉 | 냉동 | 90&#10;또는: 감자 4개, 양파 3개, 우유 2팩">${esc(FR.bulkText)}</textarea>
+      <button type="button" class="btn green" id="fr-bulk-parse" style="width:100%;margin-top:10px">목록 확인하기</button>
+    </div>
+  </div>`;
+}
+
+function frPhotoPrompt() {
+  return `첨부한 사진(냉장고 안, 장바구니, 영수증 등)에 보이는 식재료를 우리 집 냉장고 앱에 넣을 수 있게 정리해 줘.
+오늘은 ${frYmd(frToday())}이야.
+
+아래 형식으로, 한 줄에 재료 하나씩, 코드 블록 하나 안에 써 줘. 설명은 코드 블록 밖에 한두 줄만.
+형식: 이름 | 수량 | 단위 | 보관칸 | 유통기한까지 남은 일수
+
+- 이름은 '두부', '대파', '돼지고기 앞다리'처럼 짧게. 상표 이름은 빼 줘.
+- 보관칸은 냉장, 냉동, 실온, 팬트리 중 하나.
+- 포장에 날짜가 보이면 오늘 기준 남은 일수로 계산하고, 안 보이면 그 재료를 보통 보관하는 기간으로 어림해 줘. 쌀·건면처럼 기한이 의미 없으면 '없음'.
+- 수량을 알기 어려우면 1. 소금·간장 같은 기본 양념은 빼도 돼.
+- 사진에서 확실하지 않은 재료는 이름 뒤에 (?)를 붙여 줘.
+
+예시:
+두부 | 1 | 모 | 냉장 | 5
+냉동만두 | 1 | 봉 | 냉동 | 90
+감자 | 4 | 개 | 실온 | 14`;
+}
+function frPhotoClaude() {
+  const url = 'https://claude.ai/new?q=' + encodeURIComponent(frPhotoPrompt());
+  const w = window.open(url, '_blank', 'noopener');
+  if (!w) location.href = url;
+}
+async function frPhotoCopy() {
+  try { await navigator.clipboard.writeText(frPhotoPrompt()); toast('질문을 복사했어요. Claude에 사진과 함께 붙여 넣으세요'); }
+  catch (e) { toast('복사하지 못했어요'); }
+}
+function frBulkParse() {
+  const ta = $('#fr-bulk-text');
+  FR.bulkText = ta ? ta.value : FR.bulkText;
+  const rows = frParseBulk(FR.bulkText);
+  if (!rows.length) { toast('재료를 찾지 못했어요. "두부 1모, 대파 1단"처럼 써 보세요'); return; }
+  FR.bulk = rows;
+  render();
+  const top = $('.fr-add'); if (top) top.scrollIntoView({ block: 'start' });
+}
+function frBulkSave() {
+  if (!FR.bulk || !FR.bulk.length) return;
+  let added = 0, merged = 0;
+  const now = Date.now();
+  FR.bulk.forEach((r, i) => {
+    if (!r.name) return;
+    const ex = state.fridge.find((x) => x.name === r.name && x.place === r.place && (x.unit || '') === (r.unit || ''));
+    if (ex) {
+      ex.qty = Math.round(((+ex.qty || 0) + (+r.qty || 0)) * 100) / 100;
+      if (r.exp && (!ex.exp || r.exp < ex.exp)) ex.exp = r.exp; // 더 급한 날짜를 남김
+      merged++;
+    } else {
+      state.fridge.push({ id: uid(), name: r.name, qty: +r.qty || 0, unit: r.unit || '', place: r.place, exp: r.exp || '', added: now - i });
+      added++;
+    }
+  });
+  FR.bulk = null; FR.bulkText = ''; FR.addOpen = false; FR.view = 'board';
+  frSave(); render();
+  toast(`${added}개 담았어요${merged ? ` · ${merged}개는 수량을 더했어요` : ''}`);
 }

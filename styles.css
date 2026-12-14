@@ -474,3 +474,26 @@ label .fr-dd { margin: 0 0 0 4px; vertical-align: 1px; }
 .fr-reco-btns { display: flex; gap: 8px; }
 .fr-reco-btns .btn.ghost { flex: none; }
 p.fr-note { margin: 10px 0 0; font-size: 12px; color: var(--ink-soft); }
+
+/* 사진·목록으로 한꺼번에 담기 */
+.fr-photo-btn { flex: none; width: 46px; padding: 11px 0 !important; font-size: 18px !important; }
+.fr-mode { margin-bottom: 14px; }
+.fr-mode button { font-size: 13px; }
+.fr-stepbox { border: 1px dashed var(--line); border-radius: 14px; padding: 12px; background: #fff; margin-bottom: 10px; }
+.fr-stepbox > b { display: flex; align-items: center; gap: 7px; font-size: 14.5px; flex-wrap: wrap; }
+.fr-stepbox .hint { font-weight: 500; color: var(--ink-soft); font-size: 12px; }
+.fr-stepbox p { margin: 6px 0 10px; font-size: 13px; color: var(--ink-soft); line-height: 1.6; }
+.fr-stepbox p b, .fr-stepbox p i { color: var(--ink); }
+.fr-num { width: 22px; height: 22px; border-radius: 50%; background: var(--header-green); color: #fff; display: inline-grid; place-items: center; font-size: 12px; }
+.fr-stepbox textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fffdf7; color: var(--ink); line-height: 1.55; resize: vertical; outline: none; }
+.fr-stepbox textarea:focus { border-color: var(--header-green); }
+.fr-bulk-title { margin: 0 0 4px; font-size: 14.5px; }
+.fr-brows { display: flex; flex-direction: column; gap: 8px; }
+.fr-brow { border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: #fff; }
+.fr-brow input, .fr-brow select { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px; background: #fffdf7; color: var(--ink); }
+.fr-brow-top { display: flex; gap: 6px; margin-bottom: 6px; }
+.fr-brow-top input { font-weight: 700; }
+.fr-bdel { flex: none; width: 40px; border: 1px solid #ffccc7; background: #fff; color: #d4380d; border-radius: 9px; font-size: 15px; }
+.fr-brow-grid { display: grid; grid-template-columns: 64px 64px minmax(0, 1fr) minmax(0, 1.35fr); gap: 6px; }
+@media (max-width: 400px) { .fr-brow-grid { grid-template-columns: 1fr 1fr; } }
+.fr-merge { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 700; color: var(--accent-ink); background: var(--accent-soft); border-radius: 20px; padding: 1px 8px; }
