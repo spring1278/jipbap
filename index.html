@@ -32,6 +32,9 @@
     <button class="tab" data-tab="recipes">
       <span class="tab-icon">📖</span><span class="tab-label">레시피</span>
     </button>
+    <button class="tab" data-tab="fridge">
+      <span class="tab-icon">🧊</span><span class="tab-label">냉장고</span><span id="fridge-badge" class="tab-badge hidden" aria-label="유통기한 임박 재료 수"></span>
+    </button>
     <button class="tab" data-tab="search">
       <span class="tab-icon">🔍</span><span class="tab-label">검색·추천</span>
     </button>
@@ -54,6 +57,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="fridge.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

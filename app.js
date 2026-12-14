@@ -72,6 +72,7 @@ const DB = (() => {
 const state = {
   tab: 'home',
   recipes: [],
+  fridge: [],            // 냉장고 재료 (fridge.js)
   family: [],            // [{name, emoji}]
   plan: {},              // { '월': {breakfast, lunch, dinner: recipeId} , ... }
   filterCat: '전체',
@@ -89,9 +90,16 @@ const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e5).toString(36);
 let toastTimer;
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+function toast(msg, action) {
+  const t = $('#toast'); t.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-act'; b.textContent = action.label;
+    b.addEventListener('click', () => { t.classList.add('hidden'); action.run(); });
+    t.appendChild(b);
+  }
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), action ? 5000 : 2200);
 }
 function todayDay() { return DAYS[(new Date().getDay() + 6) % 7]; }
 
@@ -134,6 +142,7 @@ async function loadState() {
   state.recipes = (await DB.allRecipes()) || [];
   state.family = await DB.getKV('family', []);
   state.plan = await DB.getKV('plan', {});
+  state.fridge = await DB.getKV('fridge', []);
 }
 
 async function seedIfEmpty() {
@@ -157,7 +166,9 @@ async function seedIfEmpty() {
 
 function bindChrome() {
   $$('.tab').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.tab; state.detailId = null; render(); }));
-  $('#btn-add').addEventListener('click', () => openEditor(null));
+  $('#btn-add').addEventListener('click', () => {
+    if (state.tab === 'fridge') frOpenAdd(!FR.addOpen); else openEditor(null);
+  });
   $('#modal-cancel').addEventListener('click', closeModal);
   $('#modal-save').addEventListener('click', saveEditor);
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
@@ -174,13 +185,18 @@ function registerSW() {
    ========================================================================== */
 function render() {
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
-  const titles = { home: '우리집 집밥', recipes: '내 레시피', search: '검색 · 추천', more: '더보기' };
+  const titles = { home: '우리집 집밥', recipes: '내 레시피', fridge: '우리 집 냉장고', search: '검색 · 추천', more: '더보기' };
   $('#header-title').textContent = state.detailId ? '레시피' : (titles[state.tab] || '우리집 집밥');
   $('#btn-add').style.display = state.detailId ? 'none' : '';
+  $('#btn-add').setAttribute('aria-label', state.tab === 'fridge' ? '재료 담기' : '레시피 추가');
+  const hotN = frHot().length, badge = $('#fridge-badge');
+  if (badge) { badge.textContent = hotN; badge.classList.toggle('hidden', !hotN); }
   const view = $('#view');
+  view.onclick = null;
   if (state.detailId) { view.innerHTML = viewDetail(state.detailId); bindDetail(); return; }
   if (state.tab === 'home') { view.innerHTML = viewHome(); bindHome(); }
   else if (state.tab === 'recipes') { view.innerHTML = viewRecipes(); bindRecipes(); }
+  else if (state.tab === 'fridge') { view.innerHTML = viewFridge(); bindFridge(); }
   else if (state.tab === 'search') { view.innerHTML = viewSearch(); bindSearch(); }
   else if (state.tab === 'more') { view.innerHTML = viewMore(); bindMore(); }
   view.scrollTop = 0;
@@ -583,7 +599,7 @@ function viewSearch() {
 
     <div class="section-title" style="margin-top:26px">🥗 냉장고 재료로 추천 <span class="section-sub">쉼표로 구분</span></div>
     <div class="search-box"><span class="s-icon">🧺</span><input id="fridge" type="text" placeholder="예: 계란, 대파, 감자" autocomplete="off"></div>
-    <div style="margin-top:8px"><button class="btn small green" id="reco-btn">이 재료로 만들 수 있는 메뉴</button></div>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small green" id="reco-btn">이 재료로 만들 수 있는 메뉴</button><button class="btn small ghost" id="fridge-fill">🧊 내 냉장고 재료 넣기</button></div>
     <div id="reco-result" style="margin-top:12px"></div>
 
     <div class="section-title" style="margin-top:26px">🌐 웹에서 레시피 검색 <span class="section-sub">외부 사이트로 이동</span></div>
@@ -598,6 +614,11 @@ function bindSearch() {
   renderMySearch('');
 
   $('#reco-btn').addEventListener('click', () => renderReco($('#fridge').value));
+  $('#fridge-fill').addEventListener('click', () => {
+    if (!state.fridge.length) { toast('냉장고 탭에서 재료를 먼저 담아 주세요'); return; }
+    $('#fridge').value = [...state.fridge].sort(frByExp).map((i) => i.name).join(', ');
+    renderReco($('#fridge').value);
+  });
   $('#fridge').addEventListener('keydown', (e) => { if (e.key === 'Enter') renderReco($('#fridge').value); });
 
   const web = $('#websearch');
@@ -947,7 +968,7 @@ function viewMore() {
   return `
     <div class="section-title">💾 데이터 관리</div>
     <div class="more-group">
-      <button class="more-item" id="export-btn"><span class="mi-icon">⬇️</span><span><b>백업 파일 내보내기</b><span class="mi-sub">레시피 ${n}개 · 가족 · 식단을 .json 으로 저장</span></span><span class="mi-arrow">›</span></button>
+      <button class="more-item" id="export-btn"><span class="mi-icon">⬇️</span><span><b>백업 파일 내보내기</b><span class="mi-sub">레시피 ${n}개 · 가족 · 식단 · 냉장고를 .json 으로 저장</span></span><span class="mi-arrow">›</span></button>
       <button class="more-item" id="import-btn"><span class="mi-icon">⬆️</span><span><b>백업 파일 불러오기</b><span class="mi-sub">다른 폰/PC의 백업을 이 기기로 복원</span></span><span class="mi-arrow">›</span></button>
       <input type="file" id="import-file" accept="application/json,.json" style="display:none">
     </div>
@@ -969,7 +990,7 @@ function viewMore() {
 
     <div class="section-title">⚠️ 데이터 저장 위치</div>
     <div class="card" style="padding:16px;font-size:13px;color:var(--ink-soft);line-height:1.7">
-      추가한 레시피는 <b>이 기기 안(브라우저 저장소)</b>에 보관돼요. 기기를 바꾸거나 브라우저 데이터를 지우면 사라질 수 있으니, 가끔 <b>백업 내보내기</b>로 파일을 보관해 두세요.
+      추가한 레시피와 냉장고 재료는 <b>이 기기 안(브라우저 저장소)</b>에 보관돼요. 기기를 바꾸거나 브라우저 데이터를 지우면 사라질 수 있으니, 가끔 <b>백업 내보내기</b>로 파일을 보관해 두세요.
     </div>
     <div style="height:20px"></div>
   `;
@@ -985,7 +1006,7 @@ async function exportData() {
   const data = {
     app: 'jipbap-recipe', version: 1,
     exportedAt: new Date().toISOString(),
-    recipes: state.recipes, family: state.family, plan: state.plan
+    recipes: state.recipes, family: state.family, plan: state.plan, fridge: state.fridge
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -1009,6 +1030,11 @@ function importData(e) {
       for (const r of data.recipes) { r.id = r.id || uid(); await DB.putRecipe(r); }
       if (data.family && data.family.length) { state.family = data.family; await DB.setKV('family', data.family); }
       if (data.plan) { state.plan = Object.assign(state.plan, data.plan); await DB.setKV('plan', state.plan); }
+      if (Array.isArray(data.fridge)) {
+        const ids = new Set(state.fridge.map((x) => x.id));
+        state.fridge = state.fridge.concat(data.fridge.filter((x) => x && x.name && !ids.has(x.id)));
+        await DB.setKV('fridge', state.fridge);
+      }
       state.recipes = await DB.allRecipes();
       toast('백업을 불러왔어요'); render();
     } catch (err) { toast('불러오기 실패: 올바른 백업 파일이 아니에요'); }
